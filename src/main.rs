@@ -228,7 +228,7 @@ fn run(all: Vec<Wallpaper>, initial: Wallpaper) -> Result<()> {
     use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
     use tray_icon::TrayIconBuilder;
     use winapi::shared::windef::HWND;
-    use wry::{WebView, WebViewBuilder};
+    use wry::{WebView, WebViewBuilder, WebViewBuilderExtWindows};
 
     const BROWSER_ARGS: &str =
         "--autoplay-policy=no-user-gesture-required --allow-file-access-from-files";
@@ -293,14 +293,14 @@ fn run(all: Vec<Wallpaper>, initial: Wallpaper) -> Result<()> {
             let hwnd = window.hwnd() as *mut std::ffi::c_void as HWND;
             desktop::attach_to_desktop(hwnd, host)?;
 
-            let mut builder = WebViewBuilder::new()
+            let mut builder = WebViewBuilder::new(&window)
                 .with_transparent(false)
                 .with_additional_browser_args(browser_args);
             builder = match source {
                 Source::Html(html) => builder.with_html(html.clone()),
                 Source::Url(url) => builder.with_url(url.clone()),
             };
-            let webview = builder.build(&window)?;
+            let webview = builder.build()?;
 
             // Drop order: WebView before Window.
             layers.push((webview, window));
