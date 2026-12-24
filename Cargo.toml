@@ -1,0 +1,22 @@
+[package]
+name = "rustpaper"
+version = "0.1.0"
+edition = "2021"
+description = "A tiny Rust live-wallpaper engine that plays Wallpaper Engine video & web wallpapers on the Windows desktop."
+license = "MIT"
+
+[dependencies]
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tao = "0.30"
+wry = "0.45"
+
+[target.'cfg(windows)'.dependencies]
+winapi = { version = "0.3", features = ["winuser", "windef", "minwindef"] }
+winreg = "0.52"
+tray-icon = "0.19"
+
+[profile.release]
+opt-level = 2
+lto = true

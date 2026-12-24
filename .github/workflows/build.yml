@@ -1,0 +1,41 @@
+name: build
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build (release)
+        run: cargo build --release
+
+      - name: Upload exe artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: rustpaper
+          path: target/release/rustpaper.exe
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: rustpaper (latest build)
+          files: target/release/rustpaper.exe
+          body: |
+            Automated Windows build of rustpaper.
+            Download `rustpaper.exe` below, then run it (right-click the tray icon to switch wallpapers).
+            Requires the WebView2 Runtime (preinstalled on Windows 11).
