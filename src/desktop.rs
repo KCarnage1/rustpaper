@@ -16,8 +16,8 @@ use std::ptr::null_mut;
 use winapi::shared::minwindef::{BOOL, LPARAM, TRUE, WPARAM};
 use winapi::shared::windef::HWND;
 use winapi::um::winuser::{
-    EnumWindows, FindWindowExW, FindWindowW, GetWindowLongPtrW, SendMessageTimeoutW, SetParent,
-    SetWindowLongPtrW, GWL_EXSTYLE, SMTO_NORMAL, WS_EX_NOACTIVATE,
+    EnumWindows, FindWindowExW, FindWindowW, GetClassNameW, GetWindowLongPtrW, SendMessageTimeoutW,
+    SetParent, SetWindowLongPtrW, GWL_EXSTYLE, SMTO_NORMAL, WS_EX_NOACTIVATE,
 };
 
 /// Magic message that tells Progman to create the WorkerW window used for the
@@ -77,6 +77,40 @@ pub fn find_workerw() -> Result<Option<HWND>> {
         }
         Ok(Some(worker))
     }
+}
+
+/// Print the desktop window tree relevant to live-wallpaper attachment.
+/// Safe and read-only (it does not create any window). Used by `--diagnose`.
+pub fn diagnose() {
+    unsafe {
+        let progman = FindWindowW(wide("Progman").as_ptr(), null_mut());
+        println!("Progman HWND: {progman:?}");
+        if !progman.is_null() {
+            let dv = FindWindowExW(progman, null_mut(), wide("SHELLDLL_DefView").as_ptr(), null_mut());
+            let ww = FindWindowExW(progman, null_mut(), wide("WorkerW").as_ptr(), null_mut());
+            println!("  Progman has SHELLDLL_DefView child: {}", !dv.is_null());
+            println!("  Progman has WorkerW child:          {}", !ww.is_null());
+        }
+
+        // Ask Progman to spawn the WorkerW, then dump the relevant top-levels.
+        let mut r: usize = 0;
+        SendMessageTimeoutW(progman, WM_SPAWN_WORKERW, 0, 0, SMTO_NORMAL, 1000, &mut r);
+
+        println!("Top-level Progman/WorkerW windows after spawn request:");
+        EnumWindows(Some(diag_proc), 0);
+        println!("(Paste this whole block back so I can fix the desktop attach for your setup.)");
+    }
+}
+
+unsafe extern "system" fn diag_proc(h: HWND, _l: LPARAM) -> BOOL {
+    let mut buf = [0u16; 128];
+    let n = GetClassNameW(h, buf.as_mut_ptr(), buf.len() as i32);
+    let cls = String::from_utf16_lossy(&buf[..n.max(0) as usize]);
+    if cls == "WorkerW" || cls == "Progman" {
+        let dv = FindWindowExW(h, null_mut(), wide("SHELLDLL_DefView").as_ptr(), null_mut());
+        println!("  class={cls:<10} hwnd={h:?} hasDefViewChild={}", !dv.is_null());
+    }
+    TRUE
 }
 
 /// Reparent `child` into the desktop host and make it never steal focus.

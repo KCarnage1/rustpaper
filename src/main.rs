@@ -24,6 +24,7 @@ struct Args {
     list: bool,
     random: bool,
     windowed: bool,
+    diagnose: bool,
     set: Option<String>,
     dir: Option<PathBuf>,
 }
@@ -33,6 +34,7 @@ fn parse_args() -> Args {
         list: false,
         random: false,
         windowed: false,
+        diagnose: false,
         set: None,
         dir: None,
     };
@@ -42,6 +44,7 @@ fn parse_args() -> Args {
             "--list" | "-l" => a.list = true,
             "--random" | "-r" => a.random = true,
             "--windowed" | "-w" => a.windowed = true,
+            "--diagnose" => a.diagnose = true,
             "--set" | "-s" => a.set = it.next(),
             "--dir" | "-d" => a.dir = it.next().map(PathBuf::from),
             "--help" | "-h" => {
@@ -66,6 +69,7 @@ fn print_help() {
     println!("  rustpaper --set <id|number>      start on a specific wallpaper");
     println!("  rustpaper --random               start on a random supported wallpaper");
     println!("  rustpaper --windowed             show in a normal window (no desktop attach)");
+    println!("  rustpaper --diagnose             print the desktop window tree and exit");
     println!("  rustpaper --dir <path>           override the ...\\431960 workshop folder");
     println!("  rustpaper --help                 show this help");
     println!();
@@ -74,6 +78,12 @@ fn print_help() {
 
 fn main() -> Result<()> {
     let args = parse_args();
+
+    #[cfg(windows)]
+    if args.diagnose {
+        desktop::diagnose();
+        return Ok(());
+    }
 
     let dir = find_workshop_dir(args.dir.clone())?;
     let wallpapers = load_wallpapers(&dir)?;
