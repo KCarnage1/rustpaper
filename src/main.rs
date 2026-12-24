@@ -23,6 +23,7 @@ use workshop::{find_workshop_dir, load_wallpapers, Wallpaper, WallpaperKind};
 struct Args {
     list: bool,
     random: bool,
+    windowed: bool,
     set: Option<String>,
     dir: Option<PathBuf>,
 }
@@ -31,6 +32,7 @@ fn parse_args() -> Args {
     let mut a = Args {
         list: false,
         random: false,
+        windowed: false,
         set: None,
         dir: None,
     };
@@ -39,6 +41,7 @@ fn parse_args() -> Args {
         match arg.as_str() {
             "--list" | "-l" => a.list = true,
             "--random" | "-r" => a.random = true,
+            "--windowed" | "-w" => a.windowed = true,
             "--set" | "-s" => a.set = it.next(),
             "--dir" | "-d" => a.dir = it.next().map(PathBuf::from),
             "--help" | "-h" => {
@@ -62,6 +65,7 @@ fn print_help() {
     println!("  rustpaper --list                 list detected wallpapers and exit");
     println!("  rustpaper --set <id|number>      start on a specific wallpaper");
     println!("  rustpaper --random               start on a random supported wallpaper");
+    println!("  rustpaper --windowed             show in a normal window (no desktop attach)");
     println!("  rustpaper --dir <path>           override the ...\\431960 workshop folder");
     println!("  rustpaper --help                 show this help");
     println!();
@@ -87,7 +91,7 @@ fn main() -> Result<()> {
 
     #[cfg(windows)]
     {
-        run(wallpapers, initial)?;
+        run(wallpapers, initial, args.windowed)?;
     }
     #[cfg(not(windows))]
     {
@@ -219,7 +223,7 @@ fn make_tray_icon() -> tray_icon::Icon {
 }
 
 #[cfg(windows)]
-fn run(all: Vec<Wallpaper>, initial: Wallpaper) -> Result<()> {
+fn run(all: Vec<Wallpaper>, initial: Wallpaper, windowed: bool) -> Result<()> {
     use tao::dpi::{PhysicalPosition, PhysicalSize};
     use tao::event::{Event, WindowEvent};
     use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopWindowTarget};
@@ -268,53 +272,84 @@ fn run(all: Vec<Wallpaper>, initial: Wallpaper) -> Result<()> {
         }
     });
 
-    let host = desktop::desktop_host()?;
+    // Decide where to render: attached to the desktop (normal Windows), or a
+    // plain preview window when there's no WorkerW layer (custom shells) or the
+    // user asked for --windowed. The preview path never blanks the screen.
+    let attach: Option<HWND> = if windowed {
+        None
+    } else {
+        match desktop::find_workerw()? {
+            Some(h) => Some(h),
+            None => {
+                eprintln!(
+                    "note: no WorkerW desktop layer found — your shell may not provide one.\n\
+                     Showing a normal preview window instead of attaching (no blank screen)."
+                );
+                None
+            }
+        }
+    };
 
-    // Helper that (re)builds one borderless wallpaper window per monitor.
+    fn make_webview(window: &Window, source: &Source, browser_args: &str) -> Result<WebView> {
+        let mut builder = WebViewBuilder::new(window)
+            .with_transparent(false)
+            .with_additional_browser_args(browser_args);
+        builder = match source {
+            Source::Html(html) => builder.with_html(html.clone()),
+            Source::Url(url) => builder.with_url(url.clone()),
+        };
+        Ok(builder.build()?)
+    }
+
+    // (Re)build the wallpaper surface(s): attached per-monitor, or one preview window.
     fn build_layers(
         target: &EventLoopWindowTarget<UserEvent>,
-        host: HWND,
+        attach: Option<HWND>,
         source: &Source,
         browser_args: &str,
     ) -> Result<Vec<(WebView, Window)>> {
         let mut layers = Vec::new();
-        for monitor in target.available_monitors() {
-            let pos = monitor.position();
-            let size = monitor.size();
-
-            let window = WindowBuilder::new()
-                .with_decorations(false)
-                .with_resizable(false)
-                .with_visible(true)
-                .with_position(PhysicalPosition::new(pos.x, pos.y))
-                .with_inner_size(PhysicalSize::new(size.width, size.height))
-                .build(target)?;
-
-            let hwnd = window.hwnd() as *mut std::ffi::c_void as HWND;
-            desktop::attach_to_desktop(hwnd, host)?;
-
-            let mut builder = WebViewBuilder::new(&window)
-                .with_transparent(false)
-                .with_additional_browser_args(browser_args);
-            builder = match source {
-                Source::Html(html) => builder.with_html(html.clone()),
-                Source::Url(url) => builder.with_url(url.clone()),
-            };
-            let webview = builder.build()?;
-
-            // Drop order: WebView before Window.
-            layers.push((webview, window));
+        match attach {
+            Some(host) => {
+                for monitor in target.available_monitors() {
+                    let pos = monitor.position();
+                    let size = monitor.size();
+                    let window = WindowBuilder::new()
+                        .with_decorations(false)
+                        .with_resizable(false)
+                        .with_visible(true)
+                        .with_position(PhysicalPosition::new(pos.x, pos.y))
+                        .with_inner_size(PhysicalSize::new(size.width, size.height))
+                        .build(target)?;
+                    let hwnd = window.hwnd() as *mut std::ffi::c_void as HWND;
+                    desktop::attach_to_desktop(hwnd, host)?;
+                    let webview = make_webview(&window, source, browser_args)?;
+                    layers.push((webview, window)); // drop order: WebView before Window
+                }
+            }
+            None => {
+                let window = WindowBuilder::new()
+                    .with_title("rustpaper (preview)")
+                    .with_decorations(true)
+                    .with_resizable(true)
+                    .with_inner_size(PhysicalSize::new(1280u32, 720u32))
+                    .with_visible(true)
+                    .build(target)?;
+                let webview = make_webview(&window, source, browser_args)?;
+                layers.push((webview, window));
+            }
         }
         Ok(layers)
     }
 
     let mut layers: Vec<(WebView, Window)> = Vec::new();
     let mut current_title = initial.title.clone();
-    match build_source(&initial).and_then(|s| build_layers(&event_loop, host, &s, BROWSER_ARGS)) {
+    match build_source(&initial).and_then(|s| build_layers(&event_loop, attach, &s, BROWSER_ARGS)) {
         Ok(l) => layers = l,
         Err(e) => eprintln!("failed to show '{current_title}': {e:#}"),
     }
-    println!("rustpaper running — '{current_title}'. Right-click the tray icon to switch or quit.");
+    let mode = if attach.is_some() { "on the desktop" } else { "in a preview window" };
+    println!("rustpaper running {mode} — '{current_title}'. Right-click the tray icon to switch or quit.");
 
     event_loop.run(move |event, target, control_flow| {
         *control_flow = ControlFlow::Wait;
@@ -326,7 +361,7 @@ fn run(all: Vec<Wallpaper>, initial: Wallpaper) -> Result<()> {
                 }
                 if let Some((_, w)) = entries.iter().find(|(mid, _)| mid == &id) {
                     match build_source(w)
-                        .and_then(|s| build_layers(target, host, &s, BROWSER_ARGS))
+                        .and_then(|s| build_layers(target, attach, &s, BROWSER_ARGS))
                     {
                         Ok(new_layers) => {
                             layers = new_layers; // old windows/webviews dropped here

@@ -47,7 +47,7 @@ unsafe extern "system" fn enum_worker_proc(top: HWND, lparam: LPARAM) -> BOOL {
 
 /// Ensure the WorkerW wallpaper layer exists and return a window we can parent
 /// our content into (WorkerW if found, otherwise Progman as a fallback).
-pub fn desktop_host() -> Result<HWND> {
+pub fn find_workerw() -> Result<Option<HWND>> {
     unsafe {
         let progman = FindWindowW(wide("Progman").as_ptr(), null_mut());
         if progman.is_null() {
@@ -70,12 +70,12 @@ pub fn desktop_host() -> Result<HWND> {
         EnumWindows(Some(enum_worker_proc), &mut worker as *mut HWND as LPARAM);
 
         if worker.is_null() {
-            // Custom shells sometimes don't produce a sibling WorkerW; Progman
-            // itself can host the wallpaper layer on those setups.
-            eprintln!("note: WorkerW not found — falling back to Progman host");
-            return Ok(progman);
+            // No sibling WorkerW — common on custom shells. Do NOT fall back to
+            // parenting onto Progman: on those shells it draws a black overlay
+            // on top of everything. Report absence; the caller shows a preview.
+            return Ok(None);
         }
-        Ok(worker)
+        Ok(Some(worker))
     }
 }
 
